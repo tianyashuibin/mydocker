@@ -1,0 +1,97 @@
+# 使用 Ubuntu 22.04 作为基础镜像
+FROM ubuntu:22.04
+
+# 设置环境变量，避免交互式提示
+ENV DEBIAN_FRONTEND=noninteractive
+
+# 安装基础工具、C++ 工具链和 Miniconda 依赖
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    wget \
+    curl \
+    git \
+    tree \
+    iproute2 \
+    vim \
+    build-essential \
+    cmake \
+    ninja-build \
+    gdb \
+    clang-format \
+    clang-tidy \
+    nodejs \
+    npm \
+    libsm6 \
+    libxext6 \
+    libgl1-mesa-glx && \
+    rm -rf /var/lib/apt/lists/*
+
+# 安装 Miniconda
+ENV CONDA_DIR=/opt/conda
+RUN wget --quiet --no-check-certificate https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -O /root/miniconda.sh && \
+#RUN wget --quiet --no-check-certificate https://mirrors.tuna.tsinghua.edu.cn/anaconda/miniconda/Miniconda3-latest-Linux-x86_64.sh -O /root/miniconda.sh && \
+    /bin/bash /root/miniconda.sh -b -p $CONDA_DIR && \
+    rm /root/miniconda.sh
+
+# Set PATH for Conda. This is crucial for subsequent RUN commands.
+ENV PATH=$CONDA_DIR/bin:$PATH
+
+# Conda now requires accepting the Terms of Service for its default channels
+RUN conda config --set channel_priority strict && \
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main && \
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+
+# 创建一个 Conda 环境并安装机器学习库
+# 创建 Conda 环境 (独立一层)
+RUN conda create -n ml_env python=3.10 -y
+
+# 安装基础的机器学习库 (独立一层)
+RUN /opt/conda/bin/conda install -y -n ml_env \
+    pytorch \
+    tensorflow \
+    scikit-learn \
+    pandas \
+    numpy \
+    matplotlib \
+    jupyterlab \
+    ipykernel
+
+# 安装 OpenVINO, ONNX, ONNX Runtime (独立一层)
+RUN /opt/conda/bin/conda install -y -n ml_env -c conda-forge openvino && \
+    /opt/conda/bin/conda install -y -n ml_env -c conda-forge onnx && \
+    /opt/conda/bin/conda install -y -n ml_env -c conda-forge onnxruntime
+
+# 安装 Triton 客户端及其他 pip 包 (独立一层)
+RUN /opt/conda/envs/ml_env/bin/pip install tritonclient[http] tritonclient[grpc] requests grpcio
+
+# 安装 Vim-plug 和插件
+RUN curl -fLo /root/.vim/autoload/plug.vim --create-dirs --insecure \
+    https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim && \
+    echo "set nocompatible" > /root/.vimrc && \
+    echo "filetype off" >> /root/.vimrc && \
+    echo "call plug#begin('~/.vim/plugged')" >> /root/.vimrc && \
+    echo "Plug 'vim-airline/vim-airline'" >> /root/.vimrc && \
+    echo "Plug 'neoclide/coc.nvim', {'branch': 'release'}" >> /root/.vimrc && \
+    echo "Plug 'preservim/nerdtree'" >> /root/.vimrc && \
+    echo "Plug 'dense-analysis/ale'" >> /root/.vimrc && \
+    echo "call plug#end()" >> /root/.vimrc && \
+    echo "filetype plugin indent on" >> /root/.vimrc && \
+    echo "set rnu" >> /root/.vimrc
+
+# 安装 coc.nvim 的语言服务器
+RUN npm install -g coc-pyright coc-clangd coc-java
+
+# 安装所有 Vim 插件
+RUN vim +PlugInstall +qall
+
+# 激活 Conda 环境
+RUN echo "conda activate ml_env" >> /root/.bashrc
+
+# 设置工作目录
+WORKDIR /app
+
+# 暴露 JupyterLab 端口
+EXPOSE 8888
+
+# 设置默认启动命令
+CMD ["/bin/bash"]
